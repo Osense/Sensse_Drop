@@ -2,13 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Eye, EyeOff, FileUp, Lock, Plus, Sparkles, TriangleAlert, X } from "lucide-react";
+import { Ban, Crown, Eye, EyeOff, FileUp, Lock, LogIn, Plus, Sparkles, TriangleAlert, X } from "lucide-react";
 import { Wizard, type WizardStep } from "@/components/wizard";
 import { FileBadge } from "@/components/file-badge";
 import { ShareManager } from "@/components/share-manager";
 import { StatusPill } from "@/components/status-pill";
 import { Wordmark } from "@/components/app-icon";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -16,6 +16,7 @@ import { RadioCard } from "@/components/ui/radio-card";
 import { api, ApiError, localLinks } from "@/lib/api";
 import { uploadFile } from "@/lib/upload";
 import { periodLabel, sizeLabel, usePlan } from "@/lib/use-plan";
+import type { Plan } from "@/lib/plans";
 import { Dialog } from "@/components/ui/dialog";
 import { ExpirePicker, fromLocalInput } from "@/components/expire-picker";
 import { formatDate } from "@/lib/format";
@@ -37,6 +38,23 @@ const OUTPUTS = [
 
 type Picked = { key: string; file: File; label: string; status: "waiting" | "uploading" | "converting" | "done" | "error"; error?: string; note?: string };
 type Created = { id: string; adminToken: string; password: string };
+/** 목록에는 보이지만 요금제 한도를 넘어 첨부되지 않는 파일: 크기 초과 · 개수 초과 */
+type Block = "size" | "count";
+
+/** 목록에 둘 수 있는 최대 줄 수 (첨부 불가 파일 포함) */
+const LIST_MAX = 50;
+
+/** 고른 순서대로 한도 안의 파일만 첨부. 크기를 넘으면 size, 개수를 넘으면 count */
+function blocksOf(files: Picked[], maxBytes: number, maxFiles: number) {
+  const out = new Map<string, Block>();
+  let n = 0;
+  for (const p of files) {
+    if (p.file.size > maxBytes) out.set(p.key, "size");
+    else if (n >= maxFiles) out.set(p.key, "count");
+    else n++;
+  }
+  return out;
+}
 
 export function HostView({ onHome }: { onHome?: () => void } = {}) {
   const auth = useAuth();
@@ -60,9 +78,14 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [over, setOver] = React.useState(false);
+  /** 첨부 불가 안내 팝업에 보일 파일 */
+  const [blockPop, setBlockPop] = React.useState<string[] | null>(null);
   const [created, setCreated] = React.useState<Created | null>(null);
   const [step, setStep] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const blocks = blocksOf(files, maxBytes, limits.maxFiles);
+  /** 실제로 올릴 파일 (첨부 불가 제외) */
+  const ready = files.filter((p) => !blocks.has(p.key));
 
   function addFiles(list: FileList | File[]) {
     setNotice(null);
@@ -73,26 +96,18 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
         setNotice(`이 형식은 올릴 수 없어요: ${file.name} (한글 · PDF · 오피스 문서 · 이미지 · 압축 · 음성 · 영상 가능)`);
         continue;
       }
-      if (file.size > maxBytes) {
-        setNotice(
-          guest
-            ? `나그네는 파일 하나에 ${limits.maxFileMb}MB까지예요. 로그인하면 ${config.plans.member.maxFileMb}MB까지 올릴 수 있어요.`
-            : `${limits.name}은 파일 하나에 ${sizeLabel(limits.maxFileMb)}까지예요: ${file.name}. 프로는 파일 크기 제한이 없어요.`,
-        );
-        continue;
-      }
       if (next.some((p) => p.file.name === file.name && p.file.size === file.size)) continue;
-      if (next.length >= limits.maxFiles) {
-        setNotice(
-          guest
-            ? `나그네는 한 번에 ${limits.maxFiles}개까지예요. 로그인하면 ${config.plans.member.maxFiles}개까지 올릴 수 있어요.`
-            : `${limits.name}은 한 번에 ${limits.maxFiles}개까지 올릴 수 있어요.`,
-        );
+      if (next.length >= LIST_MAX) {
+        setNotice(`목록에는 ${LIST_MAX}개까지 담을 수 있어요.`);
         break;
       }
+      // 한도를 넘는 파일도 목록에는 남겨 두고, '첨부 불가'로 표시해 올리지 않아요.
       next.push({ key: `${file.name}-${file.size}-${Math.random()}`, file, label: baseOf(file.name), status: "waiting" });
     }
     setFiles(next);
+    const before = new Set(files.map((p) => p.key));
+    const fresh = [...blocksOf(next, maxBytes, limits.maxFiles).keys()].filter((k) => !before.has(k));
+    if (fresh.length > 0) setBlockPop(fresh);
     // HWP · HWPX 가 있으면 변환 엔진을 미리 받아 둡니다.
     if (next.some((p) => isHangul(extOf(p.file.name)))) preloadConverter().catch(() => {});
   }
@@ -106,8 +121,9 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
     setNotice(null);
     setBeyond(null);
     if (files.length === 0) return setNotice("파일을 한 개 이상 올려 주세요.");
+    if (ready.length === 0) return setNotice("첨부할 수 있는 파일이 없어요. 첨부 불가 파일을 빼거나 요금제를 올려 주세요.");
     if (password.length < 4) return setNotice("받는 사람 비밀번호를 4자 이상으로 정해 주세요.");
-    const pickedSize = files.reduce((n, p) => n + p.file.size, 0);
+    const pickedSize = ready.reduce((n, p) => n + p.file.size, 0);
     if (left != null && pickedSize > left) {
       return setNotice(`${limits.name}은 열려 있는 링크의 파일을 합쳐 ${sizeLabel(limits.quotaMb)}까지 둘 수 있어요. 지금 ${formatSize(left)} 남았어요. 배포 기록에서 다 쓴 링크를 닫으면 자리가 생겨요.`);
     }
@@ -127,14 +143,14 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
           output,
           ...(at ? { expiresAt: at.toISOString() } : { expireMinutes: expire }),
           acceptBeyondPlan,
-          files: files.map((p) => ({ name: displayName(p.label, p.file.name), size: p.file.size })),
+          files: ready.map((p) => ({ name: displayName(p.label, p.file.name), size: p.file.size })),
         }),
       });
       localLinks.add({ id: res.id, adminToken: res.adminToken, title: title || "배포 자료", createdAt: new Date().toISOString() });
 
       // 파일마다: 이 브라우저에서 PDF로 바꾼 뒤 올립니다. (원본은 필요할 때만 올려요)
-      for (let i = 0; i < files.length; i++) {
-        const p = files[i];
+      for (let i = 0; i < ready.length; i++) {
+        const p = ready[i];
         const fileId = res.files[i].id;
         const ext = extOf(p.file.name);
         // 한글만 보내는 방식을 따르고, PDF는 PDF로, 다른 형식은 원본 그대로 보냅니다.
@@ -227,7 +243,12 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
     {
       title: "파일 올리기",
       hint: "나눠 줄 파일을 골라 주세요. 한글(HWP · HWPX)은 보이는 그대로 PDF로 바꿔 줘요.",
-      check: () => (files.length === 0 ? "파일을 한 개 이상 올려 주세요." : null),
+      check: () =>
+        files.length === 0
+          ? "파일을 한 개 이상 올려 주세요."
+          : ready.length === 0
+            ? "첨부할 수 있는 파일이 없어요. 첨부 불가 파일을 빼거나 요금제를 올려 주세요."
+            : null,
       content: (
         <>
             <div
@@ -273,18 +294,31 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
 
             {files.length > 0 && (
               <ul className="mt-3 space-y-2">
-                {files.map((p) => (
-                  <li key={p.key} className="flex items-center gap-3 rounded-lg border px-3 py-2.5">
-                    <FileBadge ext={extOf(p.file.name)} />
+                {files.map((p) => {
+                  const block = blocks.get(p.key);
+                  return (
+                  <li
+                    key={p.key}
+                    className={cn("flex items-center gap-3 rounded-lg border px-3 py-2.5", block && "border-dashed border-destructive/40 bg-destructive/[0.03]")}
+                  >
+                    <span className={cn(block && "opacity-50 grayscale")}>
+                      <FileBadge ext={extOf(p.file.name)} />
+                    </span>
                     <span className="min-w-0 flex-1">
-                      <FileNameInput
-                        value={p.label}
-                        ext={extOf(p.file.name)}
-                        disabled={busy || p.status !== "waiting"}
-                        onChange={(v) => setFiles((prev) => prev.map((x) => (x.key === p.key ? { ...x, label: v } : x)))}
-                      />
-                      <span className={cn("block truncate text-xs", p.error ? "text-destructive" : "text-muted-foreground")}>
-                        {p.error ||
+                      <span className={cn("block", block && "opacity-60")}>
+                        <FileNameInput
+                          value={p.label}
+                          ext={extOf(p.file.name)}
+                          disabled={busy || p.status !== "waiting" || !!block}
+                          onChange={(v) => setFiles((prev) => prev.map((x) => (x.key === p.key ? { ...x, label: v } : x)))}
+                        />
+                      </span>
+                      <span className={cn("block truncate text-xs", p.error || block ? "text-destructive" : "text-muted-foreground")}>
+                        {(block &&
+                          `${formatSize(p.file.size)} · ${
+                            block === "size" ? `파일당 ${sizeLabel(limits.maxFileMb)} 초과` : `${limits.maxFiles}개 초과`
+                          }`) ||
+                          p.error ||
                           (p.note && p.status === "converting"
                             ? `PDF로 바꾸는 중 · ${p.note}`
                             : p.note && p.status === "uploading"
@@ -292,7 +326,17 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
                               : formatSize(p.file.size))}
                       </span>
                     </span>
-                    {busy || p.status !== "waiting" ? (
+                    {block && (
+                      <button
+                        type="button"
+                        onClick={() => setBlockPop([p.key])}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive hover:bg-destructive/15"
+                      >
+                        <Ban className="size-3" />
+                        첨부 불가
+                      </button>
+                    )}
+                    {block && busy ? null : busy || p.status !== "waiting" ? (
                       <StatusPill status={p.status} />
                     ) : (
                       <button
@@ -305,10 +349,16 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
                       </button>
                     )}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
 
+            {blocks.size > 0 && !busy && (
+              <p className="mt-2 text-xs text-destructive">
+                첨부 불가 {blocks.size}개는 링크에 올라가지 않아요. {ready.length}개만 보내요.
+              </p>
+            )}
             {files.length > 0 && !busy && (
               <p className="mt-2 text-xs text-muted-foreground">파일 이름을 누르면 받는 사람에게 보일 이름을 바꿀 수 있어요.</p>
             )}
@@ -438,7 +488,7 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
             </div>
           {busy && (
             <ul className="space-y-1.5 rounded-xl border bg-muted/30 p-3">
-              {files.map((p) => (
+              {ready.map((p) => (
                 <li key={p.key} className="flex items-center gap-2 text-sm">
                   <FileBadge ext={extOf(p.file.name)} />
                   <span className="min-w-0 flex-1 truncate">{p.label}</span>
@@ -484,6 +534,21 @@ export function HostView({ onHome }: { onHome?: () => void } = {}) {
           </Link>
         </p>
 
+        <BlockedDialog
+          files={(blockPop ?? []).map((k) => files.find((p) => p.key === k)).filter((p): p is Picked => !!p && blocks.has(p.key))}
+          blocks={blocks}
+          total={files.length}
+          plan={limits}
+          member={config.plans.member}
+          pro={config.plans.pro}
+          onClose={() => setBlockPop(null)}
+          onRemove={() => {
+            const drop = new Set(blockPop ?? []);
+            setFiles((prev) => prev.filter((p) => !drop.has(p.key)));
+            setBlockPop(null);
+          }}
+        />
+
         <Dialog
           open={beyond != null}
           onClose={() => setBeyond(null)}
@@ -524,5 +589,112 @@ export function LapseBanner({ lapse }: { lapse: { proUntil: string; closesAt: st
         </Link>
       </p>
     </div>
+  );
+}
+
+/** 요금제 한도를 넘는 파일: 목록에는 있지만 첨부 불가. 업그레이드 안내 */
+function BlockedDialog({
+  files,
+  blocks,
+  total,
+  plan,
+  member,
+  pro,
+  onClose,
+  onRemove,
+}: {
+  files: Picked[];
+  blocks: Map<string, Block>;
+  /** 목록 전체 파일 수 */
+  total: number;
+  plan: Plan;
+  member: Plan;
+  pro: Plan;
+  onClose: () => void;
+  onRemove: () => void;
+}) {
+  const sizeOver = files.filter((p) => blocks.get(p.key) === "size");
+  const countOver = files.filter((p) => blocks.get(p.key) === "count");
+  const mb = (p: Picked) => p.file.size / 1024 / 1024;
+  // 나그네: 멤버십(무료)으로 충분한지, 프로가 필요한지
+  const memberEnough =
+    plan.id === "guest" && sizeOver.every((p) => member.maxFileMb == null || mb(p) <= member.maxFileMb) && total <= member.maxFiles;
+  const upgrade: "member" | "pro" | null = plan.id === "pro" ? null : memberEnough ? "member" : "pro";
+
+  const reason = [
+    sizeOver.length > 0 && `${plan.name}은 파일 하나에 ${sizeLabel(plan.maxFileMb)}까지`,
+    countOver.length > 0 && `한 번에 ${plan.maxFiles}개까지`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  return (
+    <Dialog
+      open={files.length > 0}
+      onClose={onClose}
+      title={files.length > 1 ? `첨부할 수 없는 파일이 ${files.length}개 있어요` : "이 파일은 첨부할 수 없어요"}
+      description={
+        <>
+          {reason} 올릴 수 있어요. 목록에는 그대로 보여 드리지만, <b className="text-foreground">이 파일은 링크에 첨부되지 않아요.</b>
+        </>
+      }
+    >
+      <ul className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border bg-muted/30 p-3">
+        {files.map((p) => (
+          <li key={p.key} className="flex items-center gap-2 text-sm">
+            <FileBadge ext={extOf(p.file.name)} />
+            <span className="min-w-0 flex-1 truncate">{p.file.name}</span>
+            <span className="shrink-0 text-xs tabular-nums text-destructive">
+              {blocks.get(p.key) === "size" ? formatSize(p.file.size) : "개수 초과"}
+            </span>
+          </li>
+        ))}
+      </ul>
+
+      {upgrade === "member" && (
+        <div className="mt-4 rounded-xl bg-brand/5 p-4 text-sm">
+          <p className="flex items-center gap-1.5 font-semibold">
+            <Sparkles className="size-4 text-brand" /> 로그인만 하면 무료로 올릴 수 있어요
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            멤버십은 <b className="text-foreground">파일당 {sizeLabel(member.maxFileMb)} · 한 번에 {member.maxFiles}개 · {periodLabel(member.maxCustomMinutes)}</b>까지예요. WSNS 계정으로 바로 시작해요.
+          </p>
+        </div>
+      )}
+      {upgrade === "pro" && (
+        <div className="mt-4 rounded-xl border border-brand/30 bg-gradient-to-br from-brand/10 to-brand-2/10 p-4 text-sm">
+          <p className="flex items-center gap-1.5 font-semibold">
+            <Crown className="size-4 text-brand" /> 올리고 싶다면 프로로 업그레이드해 주세요
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            프로는 <b className="text-foreground">연 {pro.pricePerYear.toLocaleString()}원</b>으로 파일 크기 제한 없이 한 번에 {pro.maxFiles}개, 열린 링크 합계 {sizeLabel(pro.quotaMb)}까지 {periodLabel(pro.maxCustomMinutes)} 동안 보관해요.
+          </p>
+        </div>
+      )}
+      {upgrade === null && (
+        <p className="mt-4 text-sm text-muted-foreground">나머지 파일은 링크를 하나 더 만들어 보내 주세요.</p>
+      )}
+
+      <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button variant="outline" onClick={onRemove}>
+          목록에서 빼기
+        </Button>
+        {upgrade === "member" && (
+          <Link href="/login/" className={buttonVariants({ variant: "brand" })}>
+            <LogIn /> 로그인하고 올리기
+          </Link>
+        )}
+        {upgrade === "pro" && (
+          <Link href="/plans/" className={buttonVariants({ variant: "brand" })}>
+            <Crown /> 프로 시작하기
+          </Link>
+        )}
+        {upgrade === null && (
+          <Button variant="brand" onClick={onClose}>
+            확인
+          </Button>
+        )}
+      </div>
+    </Dialog>
   );
 }
