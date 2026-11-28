@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowRight, Clock, FileText, FolderArchive, Inbox, Lock, QrCode, Send, Users } from "lucide-react";
+import { ArrowRight, Clock, FileText, FolderArchive, Inbox, Lock, MessageSquareText, QrCode, Send, Users } from "lucide-react";
 import { CollectHostView } from "@/components/collect-host-view";
 import { HostView } from "@/components/host-view";
 import { HOME_EVENT } from "@/lib/home";
@@ -63,7 +63,7 @@ export function HomeView({ initial = null }: { initial?: Mode | null }) {
             <span className="text-gradient">링크 하나로</span>
           </h1>
           <p className="mx-auto mt-4 max-w-xl text-muted-foreground">
-            시험지 · 가정통신문은 비밀번호 링크로 나눠 주고, 과제는 링크 하나로 걷어요. 한글(HWP · HWPX)은 보이는 그대로 PDF로 바꿔 주고, 정한 시간이 지나면 파일은 저절로 지워져요.
+            강의자료 · 시험지는 비밀번호 링크와 QR로 나눠 주고, 과제는 구글 설문지 · 드라이브 없이 이름과 함께 한 번에 걷어요. 강의가 끝나면 링크도 파일도 흔적 없이 사라져요.
           </p>
         </div>
 
@@ -72,27 +72,30 @@ export function HomeView({ initial = null }: { initial?: Mode | null }) {
             onClick={() => choose("share")}
             icon={<Send />}
             title="파일 배포하기"
-            desc="자료를 올려 비밀번호 링크 · QR로 나눠 줘요."
-            points={["한글은 보이는 그대로 PDF로", "링크 + 비밀번호, 교실 화면엔 QR", "받는 사람은 눌러서 바로 내려받기"]}
+            desc="강의자료를 올려 비밀번호 링크 · QR로 나눠 줘요."
+            points={["한글은 보이는 그대로 PDF로", "교실 화면에 QR 하나면 모두가 휴대폰으로", "강의가 끝나는 시각에 링크도 파일도 삭제"]}
           />
           <Choice
             onClick={() => choose("collect")}
             icon={<Inbox />}
             title="수합하기"
-            desc="학생이 이름을 적고 과제 파일을 내요."
-            points={["학생별로 모아 보고 ZIP으로 한 번에", "명단을 넣으면 안 낸 학생이 바로", "학생끼리는 서로의 파일을 못 봐요"]}
+            desc="설문지 · 드라이브 대신 링크 하나로 과제를 걷어요."
+            points={["학생은 로그인 없이 이름 적고 파일 올리면 끝", "명단을 넣으면 안 낸 학생이 바로, ZIP으로 한 번에", "비밀번호로 우리 반만, 학생끼리는 서로 못 봐요"]}
             accent
           />
         </div>
 
-        <h2 className="mt-14 text-center text-lg font-bold">이런 걸 해 줘요</h2>
+        <h2 className="mt-14 text-center text-lg font-bold">이래서 쎈스드롭이에요</h2>
         <ul className="mt-5 grid gap-3 sm:grid-cols-3">
-          <Feature icon={<FileText />} title="한글 → PDF" desc="HWP · HWPX를 올리는 사람 브라우저에서 바로 PDF로 바꿔요. 다른 파일은 그대로." />
-          <Feature icon={<Lock />} title="비밀번호 링크" desc="drop.wsns.studio/k3m9qr 처럼 직접 칠 수 있는 짧은 주소에 비밀번호까지." />
-          <Feature icon={<QrCode />} title="QR 크게 띄우기" desc="교실 화면에 QR을 크게 띄우거나 이미지로 저장해 나눠요." />
-          <Feature icon={<Users />} title="학생별 수합" desc="이름별로 모이고, 명단과 비교해 안 낸 학생을 바로 알려 줘요." />
-          <Feature icon={<FolderArchive />} title="ZIP 한 번에" desc="모은 과제를 학생별 폴더나 '이름_파일명'으로 묶어 받아요." />
-          <Feature icon={<Clock />} title="저절로 지워짐" desc="정한 시간이 되면 링크가 닫히고 파일이 지워져요. 웹에 남지 않아요." />
+          <Feature icon={<Clock />} title="강의 끝나면 사라지는 링크" desc="마감 시각을 강의 끝나는 시간에 맞추면 그 순간 링크가 닫히고 파일까지 지워져요. 웹에 아무것도 남지 않아요." />
+          <Feature icon={<Inbox />} title="설문지 · 드라이브 없이 한 번에" desc="설문지 만들고 폴더 권한 맞출 필요 없이, 학생은 링크 열고 이름 적고 파일 올리면 끝." />
+          <Feature icon={<Users />} title="이름과 함께 모여요" desc="누가 냈는지 이름별로 모이고, 명단과 비교해 안 낸 학생을 바로 알려 줘요." />
+          <Feature icon={<Lock />} title="모르는 사람은 못 들어와요" desc="나눠 주는 링크도 걷는 링크도 비밀번호를 아는 사람만. 낸 과제는 선생님만 받아요." />
+          <Feature icon={<FileText />} title="한글은 그대로 PDF" desc="HWP · HWPX를 내 브라우저에서 보이는 그대로 PDF로. 한글 없는 휴대폰에서도 열려요." />
+          <Feature icon={<QrCode />} title="QR 한 장으로 교실 전체" desc="QR을 교실 화면에 크게 띄우면 모두가 각자 휴대폰으로 받아요. 이미지로 저장도 돼요." />
+          <Feature icon={<FolderArchive />} title="ZIP 한 번에" desc="모은 과제를 학생별 폴더나 '이름_파일명'으로 묶어 한 번에 내려받아요." />
+          <Feature icon={<MessageSquareText />} title="안내 문구 · 남은 시간" desc="‘수고 많았어요!’ 같은 한마디와 링크가 닫히기까지 남은 시간을 받는 화면에 보여 줘요." />
+          <Feature icon={<Send />} title="짧은 주소, 설치 없이" desc="drop.wsns.studio/k3m9qr 처럼 직접 칠 수 있는 주소. 받는 사람은 앱도 가입도 필요 없어요." />
         </ul>
       </div>
     </div>
