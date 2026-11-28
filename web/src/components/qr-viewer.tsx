@@ -2,9 +2,11 @@
 
 import * as React from "react";
 import QRCode from "qrcode";
-import { Download, Maximize2, X } from "lucide-react";
+import { Download, Maximize2, Smartphone, Timer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Countdown } from "@/components/countdown";
+import { AppIcon } from "@/components/app-icon";
+import { useRemaining } from "@/components/countdown";
+import { cn } from "@/lib/utils";
 
 /** 캔버스에 글을 폭에 맞춰 줄바꿈. 띄어쓰기 단위로 끊고, 한 낱말이 한 줄보다 길 때만 글자 단위로 끊어요 */
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number) {
@@ -98,7 +100,83 @@ export async function saveQrImage(url: string, title: string, message?: string) 
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-/** 교실 화면에 띄우는 큰 QR (전체 화면). 맨 위에 제목, 가로 화면은 QR 왼쪽 · 안내 오른쪽, 세로 화면은 위아래 */
+/** 닫히는 시각을 "오후 3:20" (오늘) 또는 "11월 30일 (일) 오후 3:20" 처럼 */
+function formatCloseAt(iso: string) {
+  const d = new Date(iso);
+  const now = new Date();
+  const time = d.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `오늘 ${time}`;
+  const date = d.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "short" });
+  return `${date} ${time}`;
+}
+
+/** 숫자마다 같은 폭 칸에 넣어 초가 바뀌어도 글자가 흔들리지 않게 (tabular-nums 는 이 글꼴에서 0에 빗금이 생겨서) */
+function Digits({ text }: { text: string }) {
+  return (
+    <>
+      {Array.from(text).map((ch, i) => (
+        <span key={i} className={cn("inline-block text-center", ch === ":" ? "w-[0.32em] -translate-y-[0.06em]" : "w-[0.6em]")}>
+          {ch}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** 교실 화면용 큰 남은 시간. 5분 아래로 내려가면 주황, 닫히면 회색 */
+function BigCountdown({ expiresAt }: { expiresAt: string }) {
+  const left = useRemaining(expiresAt);
+  if (left == null) return null;
+  const done = left === 0;
+  const urgent = !done && left < 5 * 60 * 1000;
+  const s = Math.floor(left / 1000);
+  const d = Math.floor(s / 86400);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const clock = h > 0 || d > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+  return (
+    <div
+      role="timer"
+      aria-live="off"
+      className={cn(
+        "relative w-full overflow-hidden rounded-[clamp(1.25rem,2.4vw,2.25rem)] px-[clamp(1.25rem,2.6vw,2.5rem)] py-[clamp(0.9rem,2.4vh,2rem)] text-white shadow-xl",
+        done
+          ? "bg-gray-400 shadow-gray-400/30"
+          : urgent
+            ? "bg-gradient-to-br from-amber-500 to-rose-500 shadow-rose-500/30"
+            : "bg-gradient-to-br from-violet-600 via-violet-500 to-cyan-500 shadow-violet-500/30",
+      )}
+    >
+      {/* 디지털 격자 무늬 */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-20 [background-image:radial-gradient(rgba(255,255,255,.9)_1px,transparent_1px)] [background-size:14px_14px] [mask-image:linear-gradient(to_left,#000,transparent_70%)]"
+      />
+      <div className="relative flex items-center gap-2 text-[clamp(0.95rem,min(1.7vw,3vh),1.6rem)] font-semibold text-white/90">
+        <Timer className={cn("size-[1.2em]", urgent && "animate-pulse")} />
+        {done ? "링크가 닫혔어요" : urgent ? "곧 닫혀요! 남은 시간" : "링크가 닫히기까지"}
+      </div>
+      {!done && (
+        <div className={cn("relative mt-[0.5vh] flex items-baseline gap-[0.25em] font-extrabold leading-none tracking-tight [font-feature-settings:normal]")}>
+          {d > 0 && <span className="text-[clamp(2.25rem,min(6vw,11vh),6.5rem)]">{d}일</span>}
+          <span className={d > 0 ? "text-[clamp(2.25rem,min(6vw,11vh),6.5rem)]" : "text-[clamp(3.5rem,min(10vw,19vh),11rem)]"}><Digits text={clock} /></span>
+        </div>
+      )}
+      <div className="relative mt-[1vh] text-[clamp(0.9rem,min(1.5vw,2.6vh),1.4rem)] font-medium text-white/85">
+        {done ? "새 링크를 만들어 다시 나눠 주세요" : `${formatCloseAt(expiresAt)}에 닫혀요`}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 교실 화면(프로젝터)에 띄우는 큰 QR (전체 화면).
+ * 가로 화면: 왼쪽에 제목 · 안내 · 남은 시간, 오른쪽에 QR · 주소.
+ * 세로 화면: 제목 → 남은 시간 → QR → 안내 순서로 위아래.
+ * 화면 테마와 관계없이 늘 밝은 배경 (프로젝터에서 잘 보이게).
+ */
 export function QrViewer({
   url,
   title,
@@ -136,46 +214,73 @@ export function QrViewer({
   }, [open, onClose]);
 
   if (!open) return null;
+  const shortUrl = url.replace(/^https?:\/\//, "");
   return (
     <div
       ref={ref}
       role="dialog"
       aria-modal="true"
       aria-label="QR 코드 크게 보기"
-      className="fixed inset-0 z-[100] flex flex-col overflow-auto bg-white px-[clamp(1rem,5vw,4.5rem)] py-[clamp(1rem,4vh,3rem)] text-gray-900"
+      className="fixed inset-0 z-[100] flex flex-col overflow-auto bg-[#f7f6fc] text-gray-900 [color-scheme:light]"
     >
-      {/* 위: 제목 (버튼과 겹치지 않게 같은 줄) */}
-      <div className="flex items-start gap-4">
-        <h2 className="min-w-0 flex-1 break-keep text-[clamp(1.3rem,3.4vw,3rem)] font-extrabold leading-tight tracking-tight">{title}</h2>
-        <div className="flex shrink-0 gap-2">
-          <Button variant="outline" size="sm" className="bg-white text-gray-900" onClick={() => saveQrImage(url, title, message)}>
+      {/* 배경: 은은한 브랜드 빛 + 격자 */}
+      <div aria-hidden className="pointer-events-none fixed inset-0">
+        <div className="absolute -left-[10vw] -top-[20vh] size-[60vmax] rounded-full bg-violet-400/20 blur-[120px]" />
+        <div className="absolute -bottom-[25vh] -right-[10vw] size-[55vmax] rounded-full bg-cyan-300/25 blur-[120px]" />
+        <div className="absolute inset-0 opacity-60 [background-image:linear-gradient(to_right,rgba(17,24,39,.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(17,24,39,.05)_1px,transparent_1px)] [background-size:48px_48px] [mask-image:radial-gradient(ellipse_80%_70%_at_50%_40%,#000_30%,transparent_100%)]" />
+      </div>
+
+      {/* 맨 위 막대: 앱 이름 · 버튼 */}
+      <header className="relative flex items-center gap-3 px-[clamp(1rem,4vw,4rem)] pt-[clamp(0.75rem,3vh,2rem)]">
+        <AppIcon className="size-[clamp(1.75rem,3.6vh,2.5rem)]" />
+        <span className="text-[clamp(1rem,2.4vh,1.35rem)] font-extrabold tracking-tight">
+          쎈스<span className="bg-gradient-to-r from-violet-600 to-cyan-500 bg-clip-text text-transparent">드롭</span>
+        </span>
+        <div className="ml-auto flex shrink-0 gap-2">
+          <Button variant="outline" size="sm" className="border-gray-200 bg-white/80 text-gray-900 backdrop-blur hover:bg-white" onClick={() => saveQrImage(url, title, message)}>
             <Download /> <span className="max-sm:hidden">이미지로 저장</span>
           </Button>
-          <Button variant="outline" size="sm" className="bg-white text-gray-900" onClick={onClose} aria-label="닫기">
+          <Button variant="outline" size="sm" className="border-gray-200 bg-white/80 text-gray-900 backdrop-blur hover:bg-white" onClick={onClose} aria-label="닫기">
             <X /> <span className="max-sm:hidden">닫기</span>
           </Button>
         </div>
-      </div>
+      </header>
 
-      {/* 아래: 가로 화면은 QR 왼쪽 · 안내 오른쪽, 세로 화면은 위아래. QR 둘레에 여백을 넉넉히 */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-[3vh] py-[3vh] landscape:flex-row landscape:items-center landscape:gap-[5vw]">
-        <div className="shrink-0 rounded-3xl border border-gray-200 p-[clamp(0.75rem,2.5vh,2rem)] shadow-sm">
-          <div
-            className="aspect-square w-[min(68vw,38vh)] landscape:w-[min(36vw,56vh)] [&_svg]:h-full [&_svg]:w-full"
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        </div>
-        <div className="flex min-w-0 max-w-[90vw] flex-col items-center gap-[2vh] text-center landscape:max-w-[46vw] landscape:flex-1 landscape:items-start landscape:text-left">
+      <main className="relative mx-auto grid w-full max-w-[1800px] flex-1 content-center items-center gap-[clamp(1rem,3vh,2.5rem)] px-[clamp(1rem,5vw,5rem)] py-[clamp(1rem,3vh,2.5rem)] landscape:grid-cols-[minmax(0,1fr)_auto] landscape:gap-x-[clamp(2rem,5vw,6rem)]">
+        {/* 제목 + 안내 + 남은 시간 */}
+        <section className="flex min-w-0 flex-col gap-[clamp(0.75rem,2.6vh,2rem)] portrait:contents">
+          <h2 className="line-clamp-3 break-keep text-[clamp(1.75rem,min(4.2vw,7.5vh),4.75rem)] font-extrabold leading-[1.18] tracking-tight text-gray-950 portrait:order-1 portrait:text-center">
+            {title}
+          </h2>
           {message && (
-            <p className="max-h-[40vh] w-full overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-violet-50 px-[clamp(1rem,2vw,1.75rem)] py-[clamp(0.75rem,1.6vw,1.25rem)] text-[clamp(1rem,2vw,1.9rem)] font-medium leading-relaxed text-gray-800">
-              {message}
-            </p>
+            <div className="relative max-h-[26vh] overflow-auto rounded-[clamp(1rem,2vw,1.75rem)] border border-violet-200/70 bg-white/85 py-[clamp(0.75rem,2vh,1.5rem)] pl-[clamp(1.25rem,2.4vw,2.25rem)] pr-[clamp(1rem,2vw,1.75rem)] shadow-sm backdrop-blur portrait:order-4">
+              <span aria-hidden className="absolute bottom-[18%] left-[clamp(0.5rem,1vw,0.9rem)] top-[18%] w-1.5 rounded-full bg-gradient-to-b from-violet-500 to-cyan-400" />
+              <p className="whitespace-pre-wrap break-words text-[clamp(1.05rem,min(2.1vw,3.6vh),2.1rem)] font-medium leading-[1.55] text-gray-800">{message}</p>
+            </div>
           )}
-          <p className="break-all text-[clamp(1.1rem,2.4vw,2rem)] font-bold tracking-tight text-gray-700">{url.replace(/^https?:\/\//, "")}</p>
-          {expiresAt && <Countdown expiresAt={expiresAt} size="lg" />}
-          <p className="text-sm text-gray-500">휴대폰 카메라로 QR 코드를 찍거나 위 주소를 직접 쳐서 열어요</p>
-        </div>
-      </div>
+          {expiresAt && (
+            <div className="portrait:order-2">
+              <BigCountdown expiresAt={expiresAt} />
+            </div>
+          )}
+        </section>
+
+        {/* QR + 주소 */}
+        <section className="flex flex-col items-center gap-[clamp(0.6rem,2vh,1.4rem)] portrait:order-3">
+          <div className="rounded-[clamp(1.5rem,3vh,2.5rem)] bg-gradient-to-br from-violet-500 via-violet-400 to-cyan-400 p-[3px] shadow-2xl shadow-violet-500/25">
+            <div className="rounded-[calc(clamp(1.5rem,3vh,2.5rem)-3px)] bg-white p-[clamp(0.9rem,3vh,2.25rem)]">
+              <div
+                className="aspect-square w-[min(72vw,40vh)] landscape:w-[min(38vw,58vh)] [&_svg]:h-full [&_svg]:w-full"
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            </div>
+          </div>
+          <p className="break-all text-center text-[clamp(1.15rem,min(2.4vw,4vh),2.4rem)] font-extrabold tracking-tight text-gray-900">{shortUrl}</p>
+          <p className="flex items-center gap-1.5 text-[clamp(0.85rem,min(1.3vw,2.2vh),1.15rem)] font-medium text-gray-500">
+            <Smartphone className="size-[1.15em]" /> 휴대폰 카메라로 찍거나 주소를 쳐서 열어요
+          </p>
+        </section>
+      </main>
     </div>
   );
 }
