@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Download, Loader2, Lock } from "lucide-react";
+import { Download, FileArchive, Files, Loader2, Lock } from "lucide-react";
 import { FileBadge } from "@/components/file-badge";
 import { StatusPill } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input";
 import { ShareMessage } from "@/components/share-message";
 import { Countdown } from "@/components/countdown";
 import { STATIC_ONLY } from "@/lib/config";
-import { api, type CollectInfo, type DownloadItem } from "@/lib/api";
+import { api, apiBlob, type CollectInfo, type DownloadItem } from "@/lib/api";
+import { makeZip, safeSegment, saveBlob } from "@/lib/zip";
 import { SubmitView } from "@/components/submit-view";
 import { extOf, formatDate, formatSize } from "@/lib/format";
 
@@ -29,6 +30,9 @@ export function ShareView() {
   const [pw, setPw] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [checking, setChecking] = React.useState(false);
+  /** 한꺼번에 받는 중: 하나씩(each) · ZIP 으로 묶기(zip) */
+  const [bulk, setBulk] = React.useState<{ mode: "each" | "zip"; done: number; total: number } | null>(null);
+  const [bulkError, setBulkError] = React.useState<string | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   /** 카운트다운이 끝나면 목록을 닫습니다 (서버에서도 만료된 링크는 열리지 않아요) */
   const expire = React.useCallback(() => {
@@ -96,6 +100,65 @@ export function ShareView() {
     }
   }
 
+  const ready = items.filter((i) => i.status === "done");
+  const fileUrl = (item: DownloadItem) => `/api/s/${id}/download/${item.fileId}/${item.kind}`;
+
+  /** 파일 하나 내려받기 (서버: 브라우저가 바로 받음 · 체험판: 이 브라우저에 저장된 파일) */
+  async function downloadOne(item: DownloadItem) {
+    if (STATIC_ONLY) return (await import("@/lib/mock-api")).mockDownload(id, item.fileId, item.kind, item.name);
+    const a = document.createElement("a");
+    a.href = fileUrl(item);
+    a.download = item.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  /** 전체 받기: 파일마다 따로, 차례로 내려받기 */
+  async function downloadEach() {
+    setBulkError(null);
+    setBulk({ mode: "each", done: 0, total: ready.length });
+    try {
+      for (const item of ready) {
+        await downloadOne(item);
+        setBulk((b) => (b ? { ...b, done: b.done + 1 } : b));
+        // 브라우저가 연달아 받는 것을 막지 않게 조금씩 띄워요
+        await new Promise((r) => setTimeout(r, 900));
+      }
+    } catch (e) {
+      setBulkError(`받지 못한 파일이 있어요: ${(e as Error).message}`);
+    } finally {
+      setBulk(null);
+    }
+  }
+
+  /** ZIP으로 받기: 이 브라우저에서 파일을 모두 받아 하나로 묶기 */
+  async function downloadZip() {
+    const total = ready.reduce((n, i) => n + (i.size ?? 0), 0);
+    if (total > 1.5 * 1024 ** 3 && !confirm(`모두 ${formatSize(total)}예요. 브라우저에서 ZIP으로 묶기엔 커서 멈출 수 있어요. 그래도 묶을까요? (안 되면 '전체 받기'로 받아 주세요)`)) return;
+    setBulkError(null);
+    setBulk({ mode: "zip", done: 0, total: ready.length });
+    try {
+      const got: { path: string; blob: Blob; at: number }[] = [];
+      const queue = ready.map((item, at) => ({ item, at }));
+      // 3개씩 동시에 받기
+      const worker = async () => {
+        for (let q = queue.shift(); q; q = queue.shift()) {
+          const blob = await apiBlob(fileUrl(q.item));
+          got.push({ path: safeSegment(q.item.name), blob, at: q.at });
+          setBulk((b) => (b ? { ...b, done: b.done + 1 } : b));
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      got.sort((a, b) => a.at - b.at);
+      saveBlob(await makeZip(got), `${safeSegment(info?.title ?? "쎈스드롭")}.zip`);
+    } catch (e) {
+      setBulkError(`ZIP을 만들지 못했어요: ${(e as Error).message}`);
+    } finally {
+      setBulk(null);
+    }
+  }
+
   if (collect) return <SubmitView id={id} info={collect} />;
 
   return (
@@ -160,6 +223,19 @@ export function ShareView() {
         {state === "list" && (
           <>
             <ShareMessage text={message} className="mb-4" />
+            {ready.length >= 2 && (
+              <div className="mb-3 grid grid-cols-2 gap-2">
+                <Button variant="outline" size="lg" onClick={downloadEach} disabled={bulk != null}>
+                  {bulk?.mode === "each" ? <Loader2 className="animate-spin" /> : <Files />}
+                  {bulk?.mode === "each" ? `받는 중 ${bulk.done}/${bulk.total}` : `전체 받기 (${ready.length}개)`}
+                </Button>
+                <Button variant="brand" size="lg" onClick={downloadZip} disabled={bulk != null}>
+                  {bulk?.mode === "zip" ? <Loader2 className="animate-spin" /> : <FileArchive />}
+                  {bulk?.mode === "zip" ? `묶는 중 ${bulk.done}/${bulk.total}` : "ZIP으로 받기"}
+                </Button>
+              </div>
+            )}
+            {bulkError && <p className="mb-3 rounded-lg bg-destructive/10 px-3 py-2.5 text-sm text-destructive">{bulkError}</p>}
             <ul className="space-y-2.5">
               {items.map((item) => {
                 const ready = item.status === "done";
@@ -205,7 +281,10 @@ export function ShareView() {
                 );
               })}
             </ul>
-            <p className="mt-4 text-center text-xs text-muted-foreground">파일을 누르면 바로 내려받아져요.</p>
+            <p className="mt-4 text-center text-xs text-muted-foreground">
+              파일을 누르면 바로 내려받아져요.
+              {ready.length >= 2 && <> &apos;전체 받기&apos;는 파일마다 따로 받고, 브라우저가 여러 파일 받기를 물으면 허용해 주세요.</>}
+            </p>
           </>
         )}
       </div>
