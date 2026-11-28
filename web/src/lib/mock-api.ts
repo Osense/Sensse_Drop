@@ -617,6 +617,18 @@ export async function mockDownloadBlob(id: string, fileId: string, kind: "pdf" |
 
 /** 체험판에서 받는 사람이 파일을 누르면: 이 브라우저에 저장된 파일을 내려받기 */
 export async function mockDownload(id: string, fileId: string, kind: "pdf" | "original", name: string) {
+  const blob = await mockReceiverBlob(id, fileId, kind);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/** 체험판: 받는 사람이 파일 하나를 Blob 으로 받기 (ZIP 으로 묶을 때) */
+export async function mockReceiverBlob(id: string, fileId: string, kind: "pdf" | "original"): Promise<Blob> {
   const s = await viewable(id);
   if (!authed(s.id)) throw new MockError("비밀번호를 먼저 넣어 주세요.", 401);
   const blob = await tx<Blob | undefined>("blobs", "readonly", (st) => st.get(blobKey(id, fileId, kind)));
@@ -626,13 +638,7 @@ export async function mockDownload(id: string, fileId: string, kind: "pdf" | "or
     f.downloads = (f.downloads ?? 0) + 1;
     await putShare(s);
   }
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return blob;
 }
 
 /** 체험판: 링크 주인이 올린 파일과 받는 이름 */
@@ -650,6 +656,8 @@ export async function mockFile(url: string, init?: RequestInit): Promise<{ blob:
 /** 체험판: 링크 주인이 올라온 파일 받기 (/api/shares/<코드>/files/<파일>/download) */
 export async function mockBlob(url: string, init?: RequestInit): Promise<Blob> {
   const u = new URL(url, location.href);
+  const r = /^\/api\/s\/(\w+)\/download\/(\w+)\/(pdf|original)\/?$/.exec(u.pathname);
+  if (r) return mockReceiverBlob(r[1], r[2], r[3] as "pdf" | "original");
   const m = /^\/api\/shares\/(\w+)\/files\/(\w+)\/download\/?$/.exec(u.pathname);
   if (!m) throw new MockError("체험판에서는 쓸 수 없는 기능이에요.", 404);
   const s = await manageable(m[1], init);

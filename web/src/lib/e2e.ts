@@ -231,6 +231,15 @@ export async function decryptStream(k: Uint8Array<ArrayBuffer>, stream: Readable
   await onPlain(await open(buf, true));
 }
 
+/** 잠긴 파일 Blob 을 통째로 풀기 (ZIP 묶기 · 내 파일 받기용) */
+export async function decryptBlob(k: Uint8Array<ArrayBuffer>, blob: Blob, type = ""): Promise<Blob> {
+  const parts: Blob[] = [];
+  await decryptStream(k, blob.stream(), (c) => {
+    parts.push(new Blob([c.slice()]));
+  });
+  return new Blob(parts, { type });
+}
+
 /** 이 탭에서 연 링크의 열쇠 (새로고침해도 비밀번호를 다시 묻지 않게, 탭을 닫으면 사라짐) */
 export const sessionKeys = {
   get(id: string): Uint8Array<ArrayBuffer> | null {
